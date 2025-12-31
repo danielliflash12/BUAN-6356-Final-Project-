@@ -1,0 +1,251 @@
+---
+title: "Happiness Project"
+author: "Daniel Li"
+date: "2024-10-28"
+output:
+  html_document:
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, fig.align = "Center")
+```
+
+```{r}
+# First step: Data Exploration
+# Load the dataset
+
+# Set working directory
+setwd("C:/Users/Veteran/OneDrive - The University of Texas at Dallas/School/BUAN 6356- Analytics with R/Project- Group A")
+
+# Import World Happiness Report (2024)
+happiness <- read.csv("WorldHappinessReport_2024.csv", header=T, stringsAsFactors=FALSE)
+```
+```{r}
+# Clean the dataset
+# First check for NA values
+# which(is.na(happinessdf))
+sum(is.na(happiness))
+# There are 386 NA values
+# Now check for duplicate values
+# length(unique(happinessdf$)) 
+# Use this code to identify for each column once my group decides what variables to use
+sum(duplicated(happiness))
+# There seems to be no duplicated values
+```
+```{r}
+# Load the libraries (packages already installed)
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(reshape2)
+
+```
+
+```{r}
+# Upon further data analysis and cleaning, we are going to take out corruption, using Cat's code now
+# Create new dataset
+# Rename columns for easier reference
+colnames(happiness) <- c("Country_name", 
+                         "Year", 
+                         "Life_Ladder", 
+                         "Log_GDP_per_capita", 
+                         "Social_support", 
+                         "Healthy_life_expectancy", 
+                         "Freedom_to_make_choices", 
+                         "Generosity", 
+                         "Perceptions_of_corruption", 
+                         "Positive_affect", 
+                         "Negative_affect")
+
+# Check if the renaming worked
+colnames(happiness)
+```
+```{r}
+# Create new dataset
+happiness2 <- happiness
+
+# Create a new column 'happy' based on 'Life_Ladder' values
+happiness2$happy <- ifelse(happiness2$Life_Ladder <= 5, 0, 
+                           ifelse(happiness2$Life_Ladder > 5, 1, NA))
+
+#Remove the "Life Ladder" variable
+happiness2$Life_Ladder <- NULL
+
+# Recheck the structure of the new data to confirm the addition
+str(happiness2)
+```
+```{r}
+# Define the function to count NA values in each column
+count_na_values <- function(df) {
+  na_counts <- sapply(df, function(x) sum(is.na(x)))
+  return(data.frame(Variable = names(na_counts), NA_Count = na_counts))
+}
+
+# Check NA counts
+na_counts <- count_na_values(happiness)
+print(na_counts)
+```
+```{r}
+# Function to replace NA values with the mean of each country
+replace_na_with_country_mean <- function(df) {
+  # Identify numeric columns, excluding 'Year' and 'happy' (if present)
+  numeric_columns <- colnames(df)[sapply(df, is.numeric) & colnames(df) != "Year" & colnames(df) != "happy"]
+  
+  # Loop through each numeric column to replace NA values with the country mean
+  for (col in numeric_columns) {
+    # Calculate the mean of each column grouped by 'Country_name', ignoring NA values
+    country_means <- aggregate(df[[col]], by = list(df$Country_name), FUN = function(x) mean(x, na.rm = TRUE))
+    names(country_means) <- c("Country_name", "mean_value")
+    
+    # Replace NA values in the column with the calculated mean for each country
+    df[[col]] <- ifelse(is.na(df[[col]]),
+                        country_means$mean_value[match(df$Country_name, country_means$Country_name)],
+                        df[[col]])
+  }
+  
+  return(df)
+}
+
+# Apply the function to replace NA values in happiness2 with country means
+happiness2 <- replace_na_with_country_mean(happiness2)
+
+# Recheck NA counts
+na_counts2 <- count_na_values(happiness2)
+print(na_counts2)
+```
+```{r}
+# After creating boxplots and removing the outliers using IQR, there will be a new dataframe
+# Function to remove outliers from each numeric column in the original dataset
+remove_outliers_wide <- function(df) {
+  # Identify numeric columns
+  numeric_columns <- names(df)[sapply(df, is.numeric)]
+  
+  for (col in numeric_columns) {
+    Q1 <- quantile(df[[col]], 0.25, na.rm = TRUE)
+    Q3 <- quantile(df[[col]], 0.75, na.rm = TRUE)
+    IQR <- Q3 - Q1
+    df <- df %>% filter(df[[col]] >= (Q1 - 1.5 * IQR) & df[[col]] <= (Q3 + 1.5 * IQR))
+  }
+  
+  return(df)
+}
+
+# Apply the function to create a cleaned dataset without outliers
+happiness_no_outliers <- remove_outliers_wide(happiness2)
+colnames(happiness_no_outliers)
+```
+# Me and Cameron's Decision Tree code begins here:
+
+```{r}
+
+# Begin splitting data into training and testing data sets
+set.seed(345)
+train <- sample(1:nrow(happiness_no_outliers), nrow(happiness_no_outliers)*(2/3))
+happiness.train <- happiness_no_outliers[train, ]
+happiness.test <- happiness_no_outliers[-train, ]
+happiness.train
+happiness.test
+```
+
+```{r}
+library(rpart)
+# Grow tree
+fit <- rpart(happy ~ 
+                Year + Log_GDP_per_capita + Social_support + Healthy_life_expectancy + Freedom_to_make_choices + Generosity + Positive_affect + Negative_affect, 
+              data = happiness.train, 
+              method = "class", 
+              control = rpart.control(xval = 10, minsplit = 100, cp = 0.01), 
+              parms = list(split = "gini"))
+fit
+```
+
+```{r}
+# Plot the tree
+library(rpart.plot)
+rpart.plot(fit, type = 1, extra = 1)
+```
+
+```{r}
+# We want to create the confusion matrix to test the accuracy of the classification model
+# Constructing confusion matrix for training data set
+happiness.pred.train <- predict(fit, happiness.train, type = "class")
+happiness.actual.train <- happiness.train$happy
+train.confusion.matrix <- table(happiness.pred.train, happiness.actual.train) 
+pt.train <- prop.table(train.confusion.matrix)
+pt.train
+train_accuracy <-pt.train[1,1] + pt.train[2,2]
+happiness.pred.train <- predict(fit, happiness.train, type = "class")
+happiness.actual.train <- happiness.train$happy
+train.confusion.matrix <- table(happiness.pred.train, happiness.actual.train)
+
+# Proportion table for the confusion matrix
+pt.train <- prop.table(train.confusion.matrix)
+
+# Calculate accuracy
+train_accuracy <- pt.train[1,1] + pt.train[2,2]
+
+# Extract TP, TN, FP, FN
+TP <- train.confusion.matrix[2, 2] # True Positives
+TN <- train.confusion.matrix[1, 1] # True Negatives
+FP <- train.confusion.matrix[2, 1] # False Positives
+FN <- train.confusion.matrix[1, 2] # False Negatives
+
+# Calculate Sensitivity, Specificity, FPR, FNR
+sensitivity <- TP / (TP + FN)
+specificity <- TN / (TN + FP)
+fpr <- FP / (FP + TN)
+fnr <- FN / (TP + FN)
+
+# Print metrics
+print(paste("Training data accuracy ≈", round(train_accuracy, 4)))
+print(paste("Sensitivity ≈", round(sensitivity, 4)))
+print(paste("Specificity ≈", round(specificity, 4)))
+print(paste("False Positive Rate ≈ ", round(fpr, 4)))
+print(paste("False Negative Rate ≈ ", round(fnr, 4)))
+
+
+```
+
+```{r}
+# Constructing confusion matrix for testing data set
+happiness.pred.test <- predict(fit, happiness.test, type = "class")
+happiness.actual.test <- happiness.test$happy
+test.confusion.matrix <- table(happiness.pred.test, happiness.actual.test)
+pt.test <- prop.table(test.confusion.matrix)
+pt.test
+test_accuracy <-pt.test[1,1] + pt.test[2,2] 
+
+# Extract TP, TN, FP, FN
+TP2 <- test.confusion.matrix[2, 2] # True Positives
+TN2 <- test.confusion.matrix[1, 1] # True Negatives
+FP2 <- test.confusion.matrix[2, 1] # False Positives
+FN2 <- test.confusion.matrix[1, 2] # False Negatives
+
+# Calculate Sensitivity, Specificity, FPR, FNR
+sensitivity2 <- TP2 / (TP2 + FN2)
+specificity2 <- TN2 / (TN2 + FP2)
+fpr2 <- FP2 / (FP2 + TN2)
+fnr2 <- FN2 / (TP2 + FN2)
+
+# Print metrics
+print(paste("Testing data accuracy ≈", round(test_accuracy, 4)))
+print(paste("Sensitivity ≈", round(sensitivity2, 4)))
+print(paste("Specificity ≈", round(specificity2, 4)))
+print(paste("False Positive Rate ≈ ", round(fpr2, 4)))
+print(paste("False Negative Rate ≈ ", round(fnr2, 4)))
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
